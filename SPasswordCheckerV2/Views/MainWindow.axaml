@@ -453,7 +453,7 @@
                                       IsChecked="{Binding SuccessOneIsContinue, Mode=TwoWay}" />
                             <CheckBox Content="死主机短路" VerticalAlignment="Center"
                                       IsChecked="{Binding HostFailFast, Mode=TwoWay}"
-                                      ToolTip.Tip="端口探测中主机连续纯超时判死不存活，跳过其剩余端口（大网段提速数倍；全端口被防火墙过滤的活主机会漏判）" />
+                                      ToolTip.Tip="端口探测中主机连续纯超时判定不存活，跳过其剩余端口（大网段提速数倍；全端口被防火墙过滤的活主机会漏判）" />
                         </StackPanel>
                     </Grid>
                 </Border>
