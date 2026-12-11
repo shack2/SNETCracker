@@ -57,9 +57,10 @@ namespace SNETCracker.Engine
         private ConcurrentDictionary<string, byte> succeededKeys = new ConcurrentDictionary<string, byte>();
         private ConcurrentDictionary<string, byte> deadTargets = new ConcurrentDictionary<string, byte>();
         private ConcurrentDictionary<string, int> failStreaks = new ConcurrentDictionary<string, int>();
-        // 死主机短路状态（HostFailFast）：连续纯超时计数 / 已判死主机
+        // 死主机短路状态（HostFailFast）：连续纯超时计数 / 已判死主机 / 已证实存活主机
         private ConcurrentDictionary<string, int> hostTimeoutStreaks = new ConcurrentDictionary<string, int>();
         private ConcurrentDictionary<string, byte> deadHosts = new ConcurrentDictionary<string, byte>();
+        private ConcurrentDictionary<string, byte> aliveHosts = new ConcurrentDictionary<string, byte>();
         // 单主机认证并发闸门（PerHostLimit>0 时启用）
         private ConcurrentDictionary<string, SemaphoreSlim> hostGates = new ConcurrentDictionary<string, SemaphoreSlim>();
         // 域名解析缓存：避免同一域名目标在探测/认证中反复 DNS 查询
@@ -124,6 +125,7 @@ namespace SNETCracker.Engine
             failStreaks = new ConcurrentDictionary<string, int>();
             hostTimeoutStreaks = new ConcurrentDictionary<string, int>();
             deadHosts = new ConcurrentDictionary<string, byte>();
+            aliveHosts = new ConcurrentDictionary<string, byte>();
             hostGates = new ConcurrentDictionary<string, SemaphoreSlim>();
             passSnapshots.Clear();
             stopAll = 0;
@@ -407,41 +409,85 @@ namespace SNETCracker.Engine
             return dnsCache.GetOrAdd(host, h => System.Net.Dns.GetHostAddresses(h)[0]);
         }
 
-        /// <summary>主机存活信号（端口开放或收到 RST 拒绝）：重置其连续超时计数</summary>
+        /// <summary>主机存活信号（端口开放 / RST 拒绝 / UDP 有应答）：留存正向证据并重置连续超时计数。
+        /// 证据一旦留存即永久有效：已有开放端口的主机不会因其余端口被防火墙静默丢弃而累计超时被判死；
+        /// 若此前已被误判为死主机，此处撤销判定（已跳过的探测项无法回补，仅影响后续探测项）</summary>
         private void NoteHostAlive(string ip)
         {
-            if (opt.HostFailFast)
+            aliveHosts.TryAdd(ip, 0);
+            if (deadHosts.TryRemove(ip, out _))
             {
-                hostTimeoutStreaks.TryRemove(ip, out _);
+                Log("主机 " + ip + " 收到存活响应，撤销此前的不存活判定");
             }
+            hostTimeoutStreaks.TryRemove(ip, out _);
         }
 
-        /// <summary>纯超时信号：累计连续超时次数，达阈值判定死主机并跳过其剩余端口探测</summary>
+        /// <summary>纯超时信号：累计连续超时次数，达阈值判定死主机并跳过其剩余端口探测。
+        /// 已有正向证据的主机（aliveHosts）永不参与判定——超时只能说明端口被过滤，不能说明主机不存在</summary>
         private void NoteHostTimeout(string ip)
         {
             if (!opt.HostFailFast)
             {
                 return;
             }
+            if (aliveHosts.ContainsKey(ip))
+            {
+                return;
+            }
             int streak = hostTimeoutStreaks.AddOrUpdate(ip, 1, (_, c) => c + 1);
-            if (streak >= Math.Max(1, opt.HostTimeoutLimit) && deadHosts.TryAdd(ip, 0))
+            if (streak < Math.Max(1, opt.HostTimeoutLimit))
+            {
+                return;
+            }
+            // 留证与判死可能并发：写入死状态前再确认一次，正向证据优先
+            if (aliveHosts.ContainsKey(ip))
+            {
+                hostTimeoutStreaks.TryRemove(ip, out _);
+                return;
+            }
+            if (deadHosts.TryAdd(ip, 0))
             {
                 Log("主机 " + ip + " 连续 " + streak + " 次探测超时，判定不存活，跳过其剩余端口探测");
             }
         }
 
+        /// <summary>端口探测 SocketException 分类：只有确凿的"对端有响应"才留存活证据；
+        /// 解析/路由类错误既不构成存活证据，也不计入超时（避免把本地网络问题误判成目标死亡）</summary>
+        private void ClassifyProbeSocketError(string ip, SocketException e)
+        {
+            switch (e.SocketErrorCode)
+            {
+                // RST 拒绝 / ICMP 端口不可达：对端或网关明确回了包，主机必然存活
+                case SocketError.ConnectionRefused:
+                case SocketError.ConnectionReset:
+                case SocketError.ConnectionAborted:
+                    NoteHostAlive(ip);
+                    break;
+                // 系统级连接超时：与探测超时同义，计入连续超时
+                case SocketError.TimedOut:
+                    NoteHostTimeout(ip);
+                    break;
+                // 其余一律不构成证据：
+                // HostNotFound/NoData/TryAgain = DNS 解析失败，只说明目标名无效（旧实现把它当成存活，反而让短路失效）
+                // NetworkUnreachable/HostUnreachable/NetworkDown = 路由或策略问题，多为本地网络/VPN 故障
+                default:
+                    break;
+            }
+        }
+
         private async Task ProbePortAsync(string ip, string serviceName, int port, int timeoutMs, CancellationToken ct)
         {
-            if (UdpServices.Contains(serviceName))
-            {
-                await ProbeUdpPortAsync(ip, serviceName, port, timeoutMs, ct);
-                return;
-            }
             try
             {
-                // 死主机短路：已判死不存活的主机直接跳过（finally 照常递减任务计数）
-                if (deadHosts.ContainsKey(ip))
+                // 死主机短路：已判定不存活的主机直接跳过，TCP/UDP 一致（finally 照常递减任务计数）
+                if (opt.HostFailFast && deadHosts.ContainsKey(ip))
                 {
+                    return;
+                }
+                if (UdpServices.Contains(serviceName))
+                {
+                    // UDP 探测自带存活信号处理，不再回到下面的 TCP 连接路径
+                    await ProbeUdpPortAsync(ip, serviceName, port, timeoutMs, ct);
                     return;
                 }
                 using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -459,13 +505,13 @@ namespace SNETCracker.Engine
             }
             catch (OperationCanceledException)
             {
-                // 探测超时：唯一不计主机存活信号的结果（RST 拒绝说明主机活着）
+                // 探测超时（cts.CancelAfter 触发）：唯一不算存活信号的 TCP 结果
                 NoteHostTimeout(ip);
             }
-            catch (SocketException)
+            catch (SocketException e)
             {
-                // 拒绝连接（RST）：端口不开放，但主机存活
-                NoteHostAlive(ip);
+                // 按错误码细分：RST 拒绝 = 端口关闭但主机存活；DNS 失败 = 仅名称无效（旧实现误判为存活）
+                ClassifyProbeSocketError(ip, e);
             }
             catch (ObjectDisposedException)
             {
@@ -477,8 +523,9 @@ namespace SNETCracker.Engine
             }
         }
 
-        /// <summary>UDP 端口探测（SNMP）：发 GetRequest，有响应即判开放；关闭端口会收到 ICMP 端口不可达。
-        /// UDP 无重传机制，单次丢包会误判不存活：超时后间隔 200ms 再发一次，两轮都超时才判不开放</summary>
+        /// <summary>UDP 端口探测（SNMP）：发 GetRequest，有应答即判开放并留存存活证据（与 TCP 口径一致）；
+        /// 关闭端口会收到 ICMP 端口不可达（ConnectionRefused/ConnectionReset）→ 判存活但不开放。
+        /// UDP 无重传机制，单次丢包会误判：超时后间隔 200ms 再发一次，两轮都超时才记一次主机超时</summary>
         private async Task ProbeUdpPortAsync(string ip, string serviceName, int port, int timeoutMs, CancellationToken ct)
         {
             try
@@ -499,7 +546,8 @@ namespace SNETCracker.Engine
                                 {
                                     RegisterOpenPort(ip, serviceName, port);
                                 }
-                                return; // 有应答（无论是否判开放）即结束
+                                NoteHostAlive(ip); // 收到应答即为主机存活的确凿证据（不论服务是否可认证）
+                                return; // 有应答即结束
                             }
                         }
                         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -515,19 +563,23 @@ namespace SNETCracker.Engine
                             }
                         }
                     }
+                    // 两轮均无应答：与 TCP 纯超时同义，记一次主机超时（UDP 丢包已用重发过滤）
+                    NoteHostTimeout(ip);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
             }
-            catch (SocketException)
+            catch (SocketException e)
             {
-                // ICMP 端口不可达等，端口不开放
+                // ICMP 端口不可达（ConnectionRefused）：端口不开放，但主机存活；
+                // 网络不可达等路由类错误不计存活也不计超时——统一交给分类器，与 TCP 口径一致
+                ClassifyProbeSocketError(ip, e);
             }
             catch (ObjectDisposedException)
             {
-                // 超时竞争，视为不开放
+                // 超时竞争，视为不开放（不计主机死活）
             }
         }
 
