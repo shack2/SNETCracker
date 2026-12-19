@@ -140,9 +140,9 @@ namespace SPasswordCheckerV2.ViewModels
                 {
                     IsAutoSelectDic = iad == "1" || iad.Equals("true", StringComparison.OrdinalIgnoreCase);
                 }
-                if (map.TryGetValue("SuccessOneIsContinue", out string soc))
+                if (map.TryGetValue("StopOnSuccess", out string soc))
                 {
-                    SuccessOneIsContinue = soc == "1" || soc.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    StopOnSuccess = soc == "1" || soc.Equals("true", StringComparison.OrdinalIgnoreCase);
                 }
                 if (map.TryGetValue("UsernameExt", out string ue))
                 {
@@ -159,6 +159,10 @@ namespace SPasswordCheckerV2.ViewModels
                 if (map.TryGetValue("LockoutFailLimit", out string lfl) && int.TryParse(lfl, out int lflv) && lflv > 0)
                 {
                     LockoutFailLimit = lflv;
+                }
+                if (map.TryGetValue("ReuseShardCount", out string rsc) && int.TryParse(rsc, out int rscv) && rscv >= 1)
+                {
+                    ReuseShardCount = rscv;
                 }
                 if (map.TryGetValue("CheckedServices", out string cs))
                 {
@@ -195,11 +199,12 @@ namespace SPasswordCheckerV2.ViewModels
                 sb.Append("RetryCount=").Append(RetryCount).Append('\n');
                 sb.Append("IsCheckPort=").Append(IsCheckPort ? "1" : "0").Append('\n');
                 sb.Append("IsAutoSelectDic=").Append(IsAutoSelectDic ? "1" : "0").Append('\n');
-                sb.Append("SuccessOneIsContinue=").Append(SuccessOneIsContinue ? "1" : "0").Append('\n');
+                sb.Append("StopOnSuccess=").Append(StopOnSuccess ? "1" : "0").Append('\n');
                 sb.Append("UsernameExt=").Append(UsernameExt ?? "").Append('\n');
                 sb.Append("HostFailFast=").Append(HostFailFast ? "1" : "0").Append('\n');
                 sb.Append("PerHostLimit=").Append(PerHostLimit).Append('\n');
                 sb.Append("LockoutFailLimit=").Append(LockoutFailLimit).Append('\n');
+                sb.Append("ReuseShardCount=").Append(ReuseShardCount).Append('\n');
                 sb.Append("CheckedServices=").Append(checkedNames).Append('\n');
                 File.WriteAllText(BasePath + SettingFileName, sb.ToString());
             }
@@ -301,10 +306,10 @@ namespace SPasswordCheckerV2.ViewModels
         private string txtTarget = "";
 
         [ObservableProperty]
-        private bool successOneIsContinue;
+        private bool stopOnSuccess = false;
 
         [ObservableProperty]
-        private int timeout = 15;
+        private int timeout = 10;
 
         [ObservableProperty]
         private bool isCheckPort = true;
@@ -316,7 +321,7 @@ namespace SPasswordCheckerV2.ViewModels
         private string usernameExt = "";
 
         [ObservableProperty]
-        private int threadCount = 30;
+        private int threadCount = 50;
 
         /// <summary>认证并发上限选项。认证是纯阻塞 I/O，由 Parallel.ForEachAsync 限并发执行，200 并发开销可控</summary>
         public int[] ThreadCountOptions { get; } = new int[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200 };
@@ -338,11 +343,16 @@ namespace SPasswordCheckerV2.ViewModels
 
         /// <summary>单主机认证并发上限（0=不限）</summary>
         [ObservableProperty]
-        private int perHostLimit = 0;
+        private int perHostLimit = 30;
 
         /// <summary>防账号锁定熔断阈值：同一账号连续失败达此值跳过剩余密码</summary>
         [ObservableProperty]
         private int lockoutFailLimit = 50;
+
+        /// <summary>连接复用协议（SSH/Redis/FTP/LDAP 等）的密码分片数：把单目标字典切成 N 段、各用一条独立连接并行试，
+        /// 解决"一个目标一条连接串行跑"的瓶颈（1=不拆分）；调大提速但增加同主机并发连接与同账号并发试错</summary>
+        [ObservableProperty]
+        private int reuseShardCount = 8;
 
         [ObservableProperty]
         private string checkerTaskInfo = "";
@@ -432,7 +442,7 @@ namespace SPasswordCheckerV2.ViewModels
         [RelayCommand]
         private async Task ImportPasswordDic()
         {
-            var file = await PickOpenFileAsync("密码", "txt");
+            var file = await PickOpenFileAsync("密码字典", "txt");
             if (file != null)
             {
                 string path = file.Path.LocalPath;
@@ -667,10 +677,11 @@ namespace SPasswordCheckerV2.ViewModels
                             PortScan = IsCheckPort,
                             AutoDic = IsAutoSelectDic,
                             UsernameExt = UsernameExt ?? "",
-                            StopOnSuccess = SuccessOneIsContinue,
+                            StopOnSuccess = StopOnSuccess,
                             HostFailFast = HostFailFast,
                             PerHostLimit = PerHostLimit,
                             LockoutFailLimit = LockoutFailLimit,
+                            ReuseShardCount = ReuseShardCount,
                             LogDir = BasePath + "/logs"
                         };
                         Engine.Run(req, opt, ct);
