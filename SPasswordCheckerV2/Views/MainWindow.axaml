@@ -355,25 +355,34 @@
             <!-- 右侧主区 -->
             <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10" Margin="10,0,15,15">
 
-                <!-- 检测目标与凭据（合并卡片共享行网格：左目标框跨账号/密码/后缀三行等高，选项行收在引擎参数行后，整体对齐） -->
+                <!-- 检测凭据与目标 -->
                 <Border Classes="card" Grid.Row="0">
-                    <Grid Margin="16,12,16,14" ColumnDefinitions="5*,7*" ColumnSpacing="16"
+                    <Grid Margin="16,12,16,14" ColumnDefinitions="7*,5*" ColumnSpacing="16"
                           RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="12">
-                        <!-- 左：检测目标（跨右侧三行等高 = 34*3+12*2 = 126，超出内部滚动）+ 导入目标 -->
-                        <TextBox Grid.Column="0" Grid.Row="0" Grid.RowSpan="3" Classes="filled" Height="126"
-                                 Text="{Binding TxtTarget, Mode=TwoWay}"
-                                 AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 PlaceholderText="请输入目标：支持单 IP / IP 段（192.168.1.1-192.168.1.254）/ CIDR / 多行混合"
-                                 ToolTip.Tip="示例格式：&#10;192.168.1.1&#10;192.168.1.1-192.168.1.254&#10;192.168.3.0/24" />
-                        <!-- 右：账号 + 导入 -->
-                        <Grid Grid.Column="1" Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <!-- 凭据 -->
+                        <Grid Grid.Column="0" Grid.Row="0" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="16">
+                            <CheckBox Content="使用内置字典" VerticalAlignment="Center"
+                                      IsChecked="{Binding IsAutoSelectDic, Mode=TwoWay}"
+                                      ToolTip.Tip="按服务自动选择内置字典（config/dic/）" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="账号熔断" Classes="fieldLabel"
+                                           ToolTip.Tip="同一账号连续失败达此值跳过剩余密码，防触发账号锁定策略（严格环境建议 5~10）" />
+                                <NumericUpDown Classes="field" Width="72" Minimum="1" Maximum="1000"
+                                               Value="{Binding LockoutFailLimit, Mode=TwoWay}" />
+                            </StackPanel>
+                            <TextBox Grid.Column="2" Classes="filled" Text="{Binding UsernameExt, Mode=TwoWay}"
+                                     PlaceholderText="账号后缀，如 @test.com"
+                                     ToolTip.Tip="账号后面追加固定值，通常用于邮箱后缀" />
+                        </Grid>
+                        <!-- 账号 -->
+                        <Grid Grid.Column="0" Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBox Classes="filled" Text="{Binding Username, Mode=TwoWay}"
                                      PlaceholderText="单个用户名，或字典文件路径"
                                      ToolTip.Tip="直接输入单个用户名；或粘贴/导入字典文件路径（文件存在即按字典读取）"
                                      IsEnabled="{Binding !IsAutoSelectDic}" />
                             <Button Grid.Column="1" Classes="toolBtn"
-                                    Command="{Binding ImportUserNameDicCommand}" ToolTip.Tip="导入用户名字典">
+                                    Command="{Binding ImportUserNameDicCommand}" ToolTip.Tip="导入用户名字典"
+                                    IsEnabled="{Binding !IsAutoSelectDic}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Path Data="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"
                                           Stroke="{DynamicResource AppTextSecondary}" StrokeThickness="2"
@@ -382,14 +391,15 @@
                                 </StackPanel>
                             </Button>
                         </Grid>
-                        <!-- 右：密码 + 导入 -->
-                        <Grid Grid.Column="1" Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <!-- 密码 -->
+                        <Grid Grid.Column="0" Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBox Classes="filled" Text="{Binding Password, Mode=TwoWay}"
                                      PlaceholderText="单个密码，或字典文件路径"
                                      ToolTip.Tip="直接输入单个密码；或粘贴/导入字典文件路径（文件存在即按字典读取）"
                                      IsEnabled="{Binding !IsAutoSelectDic}" />
                             <Button Grid.Column="1" Classes="toolBtn"
-                                    Command="{Binding ImportPasswordDicCommand}" ToolTip.Tip="导入密码字典">
+                                    Command="{Binding ImportPasswordDicCommand}" ToolTip.Tip="导入密码字典"
+                                    IsEnabled="{Binding !IsAutoSelectDic}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Path Data="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"
                                           Stroke="{DynamicResource AppTextSecondary}" StrokeThickness="2"
@@ -398,62 +408,68 @@
                                 </StackPanel>
                             </Button>
                         </Grid>
-                        <!-- 右：后缀 / 线程 / 超时 / 重试 -->
-                        <Grid Grid.Column="1" Grid.Row="2" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12">
-                            <TextBox Classes="filled" Text="{Binding UsernameExt, Mode=TwoWay}"
-                                     PlaceholderText="账号后缀，如 @test.com"
-                                     ToolTip.Tip="账号后面追加固定值，通常用于邮箱后缀" />
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="线程" Classes="fieldLabel" />
-                                <ComboBox Classes="field" Width="60"
-                                          ItemsSource="{Binding ThreadCountOptions}"
-                                          SelectedItem="{Binding ThreadCount, Mode=TwoWay}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="超时" Classes="fieldLabel" />
-                                <ComboBox Classes="field" Width="60"
-                                          ItemsSource="{Binding TimeoutOptions}"
-                                          SelectedItem="{Binding Timeout, Mode=TwoWay}" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="重试" Classes="fieldLabel" />
-                                <NumericUpDown Classes="field" Width="72"
-                                               Minimum="0" Maximum="3"
-                                               Value="{Binding RetryCount, Mode=TwoWay}" />
-                            </StackPanel>
-                        </Grid>
-                        <!-- 底行通栏：导入目标最左，引擎参数（单机并发/熔断阈值）居中，选项复选框收在熔断阈值后 -->
-                        <StackPanel Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="3" Orientation="Horizontal" Spacing="17">
-                            <Button Classes="toolBtn" VerticalAlignment="Center"
+                        <!-- 右栏：目标（跨三行等高 = 34*3+12*2 = 126，超出内部滚动） -->
+                        <Grid Grid.Column="1" Grid.Row="0" Grid.RowSpan="3">
+                            <TextBox Classes="filled" Height="126"
+                                     Text="{Binding TxtTarget, Mode=TwoWay}"
+                                     AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     PlaceholderText="请输入目标：支持单 IP / IP 段（192.168.1.1-192.168.1.254）/ CIDR / 多行混合"
+                                     ToolTip.Tip="示例格式：&#10;192.168.1.1&#10;192.168.1.1-192.168.1.254&#10;192.168.3.0/24" />
+                            <Button Classes="toolBtn" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                    Margin="0,0,8,8"
                                     Command="{Binding ImportTargetCommand}" ToolTip.Tip="导入目标列表">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                     <Path Data="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"
                                           Stroke="{DynamicResource AppTextSecondary}" StrokeThickness="2"
                                           Width="13" Height="13" Stretch="Uniform" />
-                                    <TextBlock Text="导入目标" FontSize="12" />
+                                    <TextBlock Text="导入" FontSize="12" />
                                 </StackPanel>
                             </Button>
+                        </Grid>
+                        <!-- 底行通栏：引擎参数 -->
+                        <StackPanel Grid.Column="0" Grid.ColumnSpan="2" Grid.Row="3" Orientation="Horizontal" Spacing="16">
+                            <CheckBox Content="探测端口" VerticalAlignment="Center"
+                                      IsChecked="{Binding IsCheckPort, Mode=TwoWay}"
+                                      ToolTip.Tip="先做端口开放探测" />
+                            <CheckBox Content="快速止损" VerticalAlignment="Center"
+                                      IsChecked="{Binding HostFailFast, Mode=TwoWay}"
+                                      ToolTip.Tip="端口探测中主机连续纯超时判定不存活，跳过其剩余端口（大网段提速数倍；全端口被防火墙过滤的活主机会漏判）" />
+                            <CheckBox Content="浅尝辄止" VerticalAlignment="Center"
+                                      IsChecked="{Binding StopOnSuccess, Mode=TwoWay}"
+                                      ToolTip.Tip="成功破解任意一个账号后停止所有剩余任务" />
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="线程" Classes="fieldLabel"
+                                           ToolTip.Tip="认证并发线程数" />
+                                <ComboBox Classes="field" Width="60"
+                                          ItemsSource="{Binding ThreadCountOptions}"
+                                          SelectedItem="{Binding ThreadCount, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="超时" Classes="fieldLabel"
+                                           ToolTip.Tip="单次认证超时秒" />
+                                <ComboBox Classes="field" Width="60"
+                                          ItemsSource="{Binding TimeoutOptions}"
+                                          SelectedItem="{Binding Timeout, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="重试" Classes="fieldLabel"
+                                           ToolTip.Tip="网络/协议异常重试次数" />
+                                <NumericUpDown Classes="field" Width="72" Minimum="0" Maximum="3"
+                                               Value="{Binding RetryCount, Mode=TwoWay}" />
+                            </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock Text="单机并发" Classes="fieldLabel"
-                                           ToolTip.Tip="单主机认证并发上限，0=不限；防全部线程压同一台机器触发防爆破" />
+                                           ToolTip.Tip="单主机认证并发上限，0=不限；多线程压同一台机器易触发防爆破（严格环境建议 2~4）" />
                                 <NumericUpDown Classes="field" Width="72" Minimum="0" Maximum="100"
                                                Value="{Binding PerHostLimit, Mode=TwoWay}" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="熔断阈值" Classes="fieldLabel"
-                                           ToolTip.Tip="同一账号连续失败达此值跳过剩余密码，防触发账号锁定策略（严格环境建议 5~10）" />
-                                <NumericUpDown Classes="field" Width="72" Minimum="1" Maximum="1000"
-                                               Value="{Binding LockoutFailLimit, Mode=TwoWay}" />
+                                <TextBlock Text="批次分片" Classes="fieldLabel"
+                                           ToolTip.Tip="连接复用协议（SSH/Redis/FTP/LDAP 等）单目标认证批次分片数；调大加速，但更易触发服务端防爆破/账号锁定（严格环境建议 2~4）" />
+                                <NumericUpDown Classes="field" Width="72" Minimum="1" Maximum="64"
+                                               Value="{Binding ReuseShardCount, Mode=TwoWay}" />
                             </StackPanel>
-                            <CheckBox Content="自动加载字典" VerticalAlignment="Center"
-                                      IsChecked="{Binding IsAutoSelectDic, Mode=TwoWay}" />
-                            <CheckBox Content="探测端口是否开放" VerticalAlignment="Center"
-                                      IsChecked="{Binding IsCheckPort, Mode=TwoWay}" />
-                            <CheckBox Content="成功一个账号停止" VerticalAlignment="Center"
-                                      IsChecked="{Binding SuccessOneIsContinue, Mode=TwoWay}" />
-                            <CheckBox Content="死主机短路" VerticalAlignment="Center"
-                                      IsChecked="{Binding HostFailFast, Mode=TwoWay}"
-                                      ToolTip.Tip="端口探测中主机连续纯超时判死不存活，跳过其剩余端口（大网段提速数倍；全端口被防火墙过滤的活主机会漏判）" />
                         </StackPanel>
                     </Grid>
                 </Border>
